@@ -176,9 +176,15 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
+        setFrameJobs[windowId] = withAxWindowAsync(windowId, .cancellable) { [axApp] window, job in
+            // The layout re-asserts the frames of all windows on every refresh. Usually, the frames are already in place
+            let isRedundant = window.redundantSetFrameFilter.isRedundant(topLeft: topLeft, size: size) { readTopLeft, readSize in
+                readFrame(window.ax, readTopLeft: readTopLeft, readSize: readSize)
+            }
+            if isRedundant { return }
+            try job.checkCancellation()
             try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
+                try setFrame(window.ax, topLeft, size, job)
             }
         }
     }
@@ -443,10 +449,14 @@ final class MacApp: AbstractApp {
     }
 
     private func withWindowAsync(_ windowId: OpaqueWindowId, _ cm: CancellationMode, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> ()) -> RunLoopJob {
+        withAxWindowAsync(windowId, cm) { window, job in try body(window.ax, job) }
+    }
+
+    private func withAxWindowAsync(_ windowId: OpaqueWindowId, _ cm: CancellationMode, _ body: @Sendable @escaping (AxWindow, RunLoopJob) throws -> ()) -> RunLoopJob {
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return .cancelled }
         return thread?.runInLoopAsync(job: RunLoopJob(cm)) { [windows] job in
             guard let window = windows.threadGuarded[nativeWindowId] else { return }
-            try? body(window.ax, job)
+            try? body(window, job)
         } ?? .cancelled
     }
 }
@@ -463,6 +473,7 @@ private final class AxWindow {
     let windowId: UInt32
     let ax: AXUIElement
     let fingerprint: AxNativeTabGroupFingerprint
+    var redundantSetFrameFilter = RedundantSetFrameFilter()
     // periphery:ignore
     private let axSubscriptions: [AxSubscription] // keep subscriptions in memory
 
@@ -529,6 +540,17 @@ private func getAxRect(window: AXUIElement) -> Rect? {
     let (topLeftCorner, size) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
     guard let topLeftCorner = topLeftCorner.valueOrNil, let size = size.valueOrNil else { return nil }
     return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
+}
+
+private func readFrame(_ window: AXUIElement, readTopLeft: Bool, readSize: Bool) -> (topLeft: Point?, size: CGSize?) {
+    switch (readTopLeft, readSize) {
+        case (true, true):
+            let (topLeft, size) = window.getMultiple(Ax.topLeftCornerAttr, Ax.sizeAttr)
+            return (topLeft.valueOrNil, size.valueOrNil)
+        case (true, false): return (window.getIndividual(Ax.topLeftCornerAttr).valueOrNil, nil)
+        case (false, true): return (nil, window.getIndividual(Ax.sizeAttr).valueOrNil)
+        case (false, false): return (nil, nil)
+    }
 }
 
 private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws {
