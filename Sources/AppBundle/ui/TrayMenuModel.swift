@@ -11,6 +11,10 @@ public final class TrayMenuModel: ObservableObject {
     /// Is "layouting" enabled
     @Published var isEnabled: Bool = true
     @Published var workspaces: [WorkspaceViewModel] = []
+    /// The menu shows the editor in the title of the "Open config" button. The property is not read by the views:
+    /// its only purpose is to invalidate the menu when the editor changes (the menu is no longer invalidated in
+    /// every refresh session)
+    @Published var textEditorToOpenConfig: URL? = nil
     @Published var experimentalUISettings: ExperimentalUISettings = ExperimentalUISettings()
     @Published var sponsorshipMessage: String = sponsorshipPrompts.randomElement().orDie()
     @Published var lastReloadConfigContainedWarnings: Bool = false
@@ -78,7 +82,12 @@ enum AxPermissionStatus: Equatable {
     if model.trayText != trayText { model.trayText = trayText }
     if model.workspaces != workspaces { model.workspaces = workspaces }
     if model.trayItems != items { model.trayItems = items }
+    let textEditor = textEditorToOpenConfigResolver()
+    if model.textEditorToOpenConfig != textEditor { model.textEditorToOpenConfig = textEditor }
 }
+
+/// Unit tests must not depend on the apps and the config files of the machine
+@MainActor var textEditorToOpenConfigResolver: @MainActor () -> URL? = { isUnitTest ? nil : getTextEditorToOpenConfig() }
 
 private struct WorkspaceWindowsSummary {
     var hasWindows: Bool = false

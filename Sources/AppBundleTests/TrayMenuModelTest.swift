@@ -1,6 +1,7 @@
 @testable import AppBundle
 import Combine
 import Common
+import Foundation
 import Testing
 
 @MainActor
@@ -33,6 +34,31 @@ struct TrayMenuModelTest {
         let changesAfterFocus = changes
         updateTrayText()
         assertEquals(changes, changesAfterFocus)
+    }
+
+    @Test func testUpdateTrayText_invalidatesViewsWhenTextEditorToOpenConfigChanges() {
+        let defaultResolver = textEditorToOpenConfigResolver
+        defer {
+            textEditorToOpenConfigResolver = defaultResolver
+            updateTrayText()
+        }
+        textEditorToOpenConfigResolver = { URL(filePath: "/Applications/A.app") }
+        updateTrayText()
+
+        var changes = 0
+        let subscription = TrayMenuModel.shared.objectWillChange.sink { changes += 1 }
+        defer { subscription.cancel() }
+
+        updateTrayText()
+        assertEquals(changes, 0)
+
+        textEditorToOpenConfigResolver = { URL(filePath: "/Applications/B.app") }
+        updateTrayText()
+        assertEquals(changes, 1)
+        assertEquals(TrayMenuModel.shared.textEditorToOpenConfig, URL(filePath: "/Applications/B.app"))
+
+        updateTrayText()
+        assertEquals(changes, 1)
     }
 
     @Test func testUpdateTrayText_model() {
