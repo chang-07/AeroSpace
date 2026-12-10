@@ -11,4 +11,6 @@ public var terminationHandler: TerminationHandler? { unsafe _terminationHandler 
 public protocol TerminationHandler: Sendable {
     @MainActor
     func beforeTermination()
+    /// It's a part of the handler, because the implementation needs AppKit. Common must not link AppKit (see getNsScreenInfo)
+    func showMessageInGui(filenameIfConsoleApp: String, title: String, message: String)
 }

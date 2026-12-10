@@ -1,8 +1,9 @@
-import Network
+import Common
 import Foundation
+import Network
 
 extension NWConnection {
-    public func writeAtomic(_ msg: Codable, _ encoder: JSONEncoder = JSONEncoder()) async -> ((), error: NWError?) {
+    func writeAtomic(_ msg: Codable, _ encoder: JSONEncoder = JSONEncoder()) async -> ((), error: NWError?) {
         let payload = Result { try encoder.encode(msg) }.getOrDie()
         var data = withUnsafeBytes(of: UInt32(payload.count)) { pointer in unsafe Data.init(pointer) }
         check(data.count == 4)
@@ -14,7 +15,7 @@ extension NWConnection {
         }
     }
 
-    public func initConnection() async -> ((), error: InitConnectionError?) {
+    func initConnection() async -> ((), error: InitConnectionError?) {
         let (stream, cont) =
             AsyncStream.makeStream(of: InitConnectionError.self, bufferingPolicy: .bufferingOldest(1))
         stateUpdateHandler = { state in
@@ -53,7 +54,7 @@ extension NWConnection {
         }
     }
 
-    public enum InitConnectionError: Sendable {
+    enum InitConnectionError: Sendable {
         case nwError(NWError)
         case customError(String)
     }
@@ -76,7 +77,7 @@ extension NWConnection {
         return .success(data)
     }
 
-    public func readTillError() async {
+    func readTillError() async {
         while true {
             let isError = await withCheckedContinuation { cont in
                 receive(minimumIncompleteLength: 1, maximumLength: Int.max) { data, context, isComplete, error in
@@ -87,13 +88,13 @@ extension NWConnection {
         }
     }
 
-    public func readUInt32() async -> Result<UInt32, NWError> {
+    func readUInt32() async -> Result<UInt32, NWError> {
         await read(bytes: 4).map { data in
             unsafe data.withUnsafeBytes { pointer in unsafe pointer.load(as: UInt32.self) }
         }
     }
 
-    public func writeUInt32(_ int: UInt32) async -> ((), error: NWError?) {
+    func writeUInt32(_ int: UInt32) async -> ((), error: NWError?) {
         let data = withUnsafeBytes(of: int) { pointer in unsafe Data.init(pointer) }
         check(data.count == 4)
         return await withCheckedContinuation { cont in
@@ -101,7 +102,7 @@ extension NWConnection {
         }
     }
 
-    public func readNonAtomic() async -> Result<Data, NWError> {
+    func readNonAtomic() async -> Result<Data, NWError> {
         switch await readUInt32() {
             case .success(let count):
                 return await read(bytes: Int(count))

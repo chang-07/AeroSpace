@@ -1,4 +1,3 @@
-import AppKit
 import Darwin
 import Foundation
 
@@ -15,6 +14,7 @@ private var recursionDetectorDuringTermination = false
 public func bugPrompt(_ __message: String = "", isDie: Bool = false, fileId: MyFileId = #myFileId) -> String {
     let _message = __message.contains("\n") ? "\n" + __message.prefixLines(with: "    ") : __message
     let thread = Thread.current
+    let screens = getNsScreenInfo()
     return """
         Please report to:
             https://github.com/nikitabobko/AeroSpace/discussions/categories/potential-bugs
@@ -33,18 +33,33 @@ public func bugPrompt(_ __message: String = "", isDie: Bool = false, fileId: MyF
         recursionDetectorDuringTermination: \(recursionDetectorDuringTermination)
         cli: \(isCli)
         die: \(isDie)
-        Monitor count: \(NSScreen.screens.count)
-        Displays have separate spaces: \(NSScreen.screensHaveSeparateSpaces)
+        Monitor count: \(screens.count.prettyDescription)
+        Displays have separate spaces: \(screens.haveSeparateSpaces.prettyDescription)
 
         Stacktrace:
         \(getStringStacktrace())
         """
 }
 
+/// `NSScreen.screens.count` and `NSScreen.screensHaveSeparateSpaces` without the link time dependency on AppKit.
+///
+/// Common must not reference AppKit symbols. Common is linked into CLI, and AppKit is a significant part of the CLI process
+/// startup time (the dynamic loader loads and initializes AppKit and its dependencies even if AppKit is never called).
+/// The CLI is spawned for every key binding callback and for every status bar query.
+/// NSScreen is needed only for the bug report, that's why CLI loads AppKit on demand.
+public func getNsScreenInfo() -> (count: Int?, haveSeparateSpaces: Bool?) {
+    if isCli { _ = unsafe dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY) }
+    let nsScreen = NSClassFromString("NSScreen").flatMap { $0 as AnyObject as? NSObject }
+    return (
+        (nsScreen?.value(forKey: "screens") as? [Any])?.count,
+        nsScreen?.value(forKey: "screensHaveSeparateSpaces") as? Bool,
+    )
+}
+
 public func dieT<T>(_ __message: String = "", fileId: MyFileId = #myFileId) -> T {
     let message = bugPrompt(__message, isDie: true, fileId: fileId)
     if !isUnitTest && isServer {
-        showMessageInGui(
+        terminationHandler?.showMessageInGui(
             filenameIfConsoleApp: recursionDetectorDuringTermination
                 ? "aerospace-runtime-error-recursion.txt"
                 : "aerospace-runtime-error.txt",
@@ -180,12 +195,6 @@ extension Bool {
     /// | true  | false | false        |
     /// | true  | true  | true         |
     public func implies(_ mustHold: @autoclosure () -> Bool) -> Bool { !self || mustHold() }
-}
-
-extension URL {
-    public func open(with url: URL) {
-        NSWorkspace.shared.open([self], withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration())
-    }
 }
 
 public func eprint(_ msg: String) {

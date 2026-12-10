@@ -113,11 +113,11 @@ EOF
 )
 check-dylibs .release/AeroSpace.app/Contents/MacOS/AeroSpace "$expected_app_dylibs"
 
+# The CLI must not link AppKit. It's a significant part of the CLI process startup time
 expected_cli_dylibs=$(cat <<EOF
 	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 	/usr/lib/libobjc.A.dylib
 	/usr/lib/libSystem.B.dylib
-	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
 	/usr/lib/libc++.1.dylib
 EOF
 )

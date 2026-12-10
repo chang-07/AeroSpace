@@ -24,6 +24,10 @@ func initTerminationHandler() {
 }
 
 private struct AppServerTerminationHandler: TerminationHandler {
+    func showMessageInGui(filenameIfConsoleApp: String, title: String, message: String) {
+        AppBundle.showMessageInGui(filenameIfConsoleApp: filenameIfConsoleApp, title: title, message: message)
+    }
+
     @MainActor
     func beforeTermination() {
         // Make all windows fullscreen before Quit

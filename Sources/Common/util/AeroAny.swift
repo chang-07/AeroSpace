@@ -1,5 +1,5 @@
+import ApplicationServices
 import Foundation
-import AppKit
 
 public protocol AeroAny {}
 
