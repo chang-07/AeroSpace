@@ -176,17 +176,27 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        // Only a later layout pass can prove that it was right to skip a write for a window that answered the request
+        // with a different frame. Nothing guarantees that pass while AeroSpace is disabled. See SettledFramesReassert
+        let mayTrustAnswer = Thread.isMainThread && MainActor.assumeIsolated { TrayMenuModel.shared.isEnabled }
         setFrameJobs[windowId] = withAxWindowAsync(windowId, .cancellable) { [axApp] window, job in
             // The layout re-asserts the frames of all windows on every refresh. Usually, the frames are already in place
-            let isRedundant = window.redundantSetFrameFilter.isRedundant(topLeft: topLeft, size: size, now: .now) { readTopLeft, readSize in
+            let decision = window.redundantSetFrameFilter.decide(topLeft: topLeft, size: size, mayTrustAnswer: mayTrustAnswer, now: { .now }) { readTopLeft, readSize in
                 readFrame(window.ax, readTopLeft: readTopLeft, readSize: readSize)
             }
-            if isRedundant { return }
+            switch decision {
+                case .write: break
+                case .skip(let reassertAfter):
+                    if let reassertAfter {
+                        Task.startUnstructured { @MainActor in SettledFramesReassert.writeWasSkipped(in: reassertAfter) }
+                    }
+                    return
+            }
             try job.checkCancellation()
-            try disableAnimations(app: axApp.threadGuarded, job) {
+            let delivered = try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window.ax, topLeft, size, job)
             }
-            window.redundantSetFrameFilter.writeCompleted() // Not reached if the job is cancelled
+            window.redundantSetFrameFilter.writeFinished(delivered: delivered) // Not reached if the job is cancelled
         }
     }
 
@@ -194,7 +204,7 @@ final class MacApp: AbstractApp {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let semaphore = DispatchSemaphore(value: 0)
         let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
-            try? disableAnimations(app: axApp.threadGuarded, job) {
+            _ = try? disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
             semaphore.signal()
@@ -554,14 +564,17 @@ private func readFrame(_ window: AXUIElement, readTopLeft: Bool, readSize: Bool)
     }
 }
 
-private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws {
+/// - Returns: `true` if the app accepted every "set" request
+private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws -> Bool {
+    var delivered = true
     // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
     //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
-    if let size { window.set(Ax.sizeAttr, size) }
+    if let size { delivered = window.set(Ax.sizeAttr, size) && delivered }
     try job.checkCancellation()
-    if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return }
+    if let topLeft { delivered = window.set(Ax.topLeftCornerAttr, topLeft) && delivered } else { return delivered }
     try job.checkCancellation()
-    if let size { window.set(Ax.sizeAttr, size) }
+    if let size { delivered = window.set(Ax.sizeAttr, size) && delivered }
+    return delivered
 }
 
 // Some undocumented magic
