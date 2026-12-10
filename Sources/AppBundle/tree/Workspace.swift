@@ -1,7 +1,11 @@
 import AppKit
 import Common
 
-@MainActor private var workspaceNameToWorkspace: [String: Workspace] = [:]
+@MainActor private var workspaceNameToWorkspace: [String: Workspace] = [:] {
+    didSet { sortedWorkspaces = nil }
+}
+/// Cache for ``Workspace.all``. The order depends only on the immutable names of the workspaces in the dictionary
+@MainActor private var sortedWorkspaces: [Workspace]? = nil
 
 final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     let name: String
@@ -16,7 +20,7 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     }
 
     @MainActor static var all: [Workspace] {
-        workspaceNameToWorkspace.values.sorted()
+        sortedWorkspaces ?? workspaceNameToWorkspace.values.sorted().also { sortedWorkspaces = $0 }
     }
 
     @MainActor static func get(byName name: String) -> Workspace {
