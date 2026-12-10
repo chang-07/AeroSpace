@@ -9,6 +9,12 @@ enum GlobalObserver {
             return
         }
         let notifName = notification.name.rawValue
+        if notifName == NSWorkspace.didLaunchApplicationNotification.rawValue ||
+            notifName == NSWorkspace.didTerminateApplicationNotification.rawValue ||
+            notifName == NSWorkspace.didUnhideApplicationNotification.rawValue
+        {
+            invalidateLaunchServicesState()
+        }
         Task.startUnstructured { @MainActor in
             if notifName == NSWorkspace.didLaunchApplicationNotification.rawValue ||
                 notifName == NSWorkspace.didTerminateApplicationNotification.rawValue
@@ -24,8 +30,15 @@ enum GlobalObserver {
         }
     }
 
+    /// Every session that runs after these notifications must read the new state from LaunchServices, as it did
+    /// before the cache existed. The notifications are delivered on the main queue
+    private static func invalidateLaunchServicesState() {
+        MainActor.assumeIsolated { LaunchServicesStateReconcile.invalidate() }
+    }
+
     private static func onHideApp(_ notification: Notification) {
         let notifName = notification.name.rawValue
+        invalidateLaunchServicesState()
         Task.startUnstructured { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             try await runLightSession(.globalObserver(notifName), token) {

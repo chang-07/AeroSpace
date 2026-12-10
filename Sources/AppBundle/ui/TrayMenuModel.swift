@@ -95,15 +95,16 @@ private struct WorkspaceWindowsSummary {
     var appNames: Set<String> = []
     private var visitedApps: [ObjectIdentifier] = []
 
-    mutating func visit(_ node: TreeNode) {
+    @MainActor mutating func visit(_ node: TreeNode) {
         if let window = node as? Window {
             hasWindows = true
             if window.isFullscreen { hasFullscreenWindows = true }
-            // Ask every app for its name only once. MacApp.name bridges a new String from NSRunningApplication on every call
+            // Ask every app for its name only once.
+            // nameForTrayMenu: MacApp.name is an XPC round trip to launchservicesd per app per session
             let app = ObjectIdentifier(window.app)
             if !visitedApps.contains(app) {
                 visitedApps.append(app)
-                if let name = window.app.name, !name.isEmpty { appNames.insert(name) }
+                if let name = window.app.nameForTrayMenu, !name.isEmpty { appNames.insert(name) }
             }
         }
         for child in node.children {

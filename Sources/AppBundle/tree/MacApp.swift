@@ -20,6 +20,10 @@ final class MacApp: AbstractApp {
     @MainActor private static var focusJob: RunLoopJob? = nil
 
     /*conforms*/ var name: String? { nsApp.localizedName }
+    /// Don't read `nsApp.isTerminated`, `nsApp.isHidden` and `nsApp.localizedName` in refresh sessions directly.
+    /// See ``LaunchServicesStateReconcile`` for the performance reasons, and for the bound of the staleness
+    private var launchServicesState = LaunchServicesAppStateCache()
+    private var exitWatcher: ProcessExitWatcher? = nil
     /*conforms*/ var execPath: String? { nsApp.executableURL?.path }
     /*conforms*/ var bundlePath: String? { nsApp.bundleURL?.path }
 
@@ -82,6 +86,7 @@ final class MacApp: AbstractApp {
                 let axAppThreadGuarded = app?.axApp
 
                 Task.startUnstructured { @MainActor in
+                    app?.startTrackingLaunchServicesState()
                     allAppsMap[pid] = app
                     wipPids[pid] = nil
                     await wip.signalToAll()
@@ -101,6 +106,46 @@ final class MacApp: AbstractApp {
 
         try await wip.await(.cancellable)
         return allAppsMap[pid]
+    }
+
+    /// Call it once, before the app becomes reachable through `allAppsMap`
+    @MainActor private func startTrackingLaunchServicesState() {
+        // The order matters. The watcher reports the death of the process that owns the pid from now on. The read
+        // that follows covers the app that died before the watcher was attached
+        exitWatcher = ProcessExitWatcher(pid: pid)
+        readLaunchServicesState()
+    }
+
+    /// One XPC round trip to launchservicesd (the three properties share it in one main run loop turn)
+    /// - Returns: true if the state changed
+    @MainActor @discardableResult func readLaunchServicesState() -> Bool {
+        launchServicesState.update(LaunchServicesAppState(
+            isTerminated: nsApp.isTerminated,
+            isHidden: nsApp.isHidden,
+            localizedName: nsApp.localizedName,
+        ))
+    }
+
+    /// `nsApp.isTerminated`, at most `LaunchServicesStateReconcile.maxAge` old. The death of the process is reported
+    /// at once, without LaunchServices (``ProcessExitWatcher``)
+    @MainActor private var isTerminated: Bool {
+        if exitWatcher?.hasExited == true { return true }
+        LaunchServicesStateReconcile.ensureFresh()
+        return launchServicesState.state.isTerminated
+    }
+
+    /// `nsApp.isHidden`, at most `LaunchServicesStateReconcile.maxAge` old. Exact after NSWorkspace hide and unhide
+    /// notifications
+    @MainActor var isMacosHidden: Bool {
+        LaunchServicesStateReconcile.ensureFresh()
+        return launchServicesState.state.isHidden
+    }
+
+    /// `name`, at most `LaunchServicesStateReconcile.maxAge` old. An app without a name is asked on every call.
+    /// Only for the tray menu. Commands and callbacks must use the exact `name`
+    @MainActor /*conforms*/ var nameForTrayMenu: String? {
+        LaunchServicesStateReconcile.ensureFresh()
+        return launchServicesState.name { nsApp.localizedName }
     }
 
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { experimentalNativeTabs ? windowIdMapping.forward[windowId] : UInt32.init(windowId.rawId) }
@@ -319,7 +364,7 @@ final class MacApp: AbstractApp {
     ) async throws -> [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] {
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation(.cancellable)
-            if app.nsApp.isTerminated {
+            if app.isTerminated {
                 await app.destroy()
             }
         }
@@ -352,7 +397,7 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor private func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?) async throws -> ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]> {
-        if nsApp.isTerminated {
+        if isTerminated {
             await destroy()
             return .succ([:])
         }
@@ -437,8 +482,9 @@ final class MacApp: AbstractApp {
         fingerprintsOfLastRefresh = fingerprints
     }
 
-    private func destroy() async {
+    @MainActor private func destroy() async {
         _ = await Task.startUnstructured { @MainActor [pid] in _ = MacApp.allAppsMap.removeValue(forKey: pid) }.result
+        exitWatcher?.cancel()
         for (_, job) in setFrameJobs {
             job.cancel()
         }

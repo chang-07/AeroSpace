@@ -6,11 +6,15 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
 
     @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window?
     var name: String? { get }
+    /// `name` for the app list of the tray menu. The implementation may return a value that is a bit stale
+    @MainActor var nameForTrayMenu: String? { get }
     var execPath: String? { get }
     var bundlePath: String? { get }
 }
 
 extension AbstractApp {
+    @MainActor var nameForTrayMenu: String? { name }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         if lhs.pid == rhs.pid {
             check(lhs === rhs)
