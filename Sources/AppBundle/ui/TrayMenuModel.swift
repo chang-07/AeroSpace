@@ -25,48 +25,52 @@ enum AxPermissionStatus: Equatable {
 
 @MainActor func updateTrayText() {
     let sortedMonitors = globalSortedMonitorInfos
-    let focus = globalFocus
-    let trayText = (activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased())) " } ?? "") +
-        sortedMonitors
-        .lazy
-        .map {
-            let hasFullscreenWindows = $0.visibleWorkspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
-            let visibleWorkspaceName = hasFullscreenWindows ? "[\($0.visibleWorkspace.name)]" : $0.visibleWorkspace.name
-            return ($0.visibleWorkspace == focus.workspace && sortedMonitors.count > 1 ? "*" : "") + visibleWorkspaceName
-        }
-        .joined(separator: " │ ")
-    let workspaces = Workspace.all.map {
-        let apps = $0.allLeafWindowsRecursive.map { $0.app.name?.takeIf { !$0.isEmpty } }.filterNotNil().toSet()
+    let focusedWorkspace = globalFocus.workspace
+    let modeLetter = activeMode?.takeIf { $0 != mainModeId }?.first.map { $0.uppercased() }
+    // Resolve the visible workspaces before Workspace.all, because visibleWorkspace can create a stub workspace
+    let visibleWorkspaces = sortedMonitors.map(\.visibleWorkspace)
+    // Performance: updateTrayText is called in every refresh session. Walk the tree of every workspace only once
+    var summaries: [ObjectIdentifier: WorkspaceWindowsSummary] = [:]
+    func summary(of workspace: Workspace) -> WorkspaceWindowsSummary {
+        let id = ObjectIdentifier(workspace)
+        if let existing = summaries[id] { return existing }
+        var result = WorkspaceWindowsSummary()
+        result.visit(workspace)
+        summaries[id] = result
+        return result
+    }
+
+    var trayText = modeLetter.map { "(\($0)) " } ?? ""
+    var items: [TrayItem] = []
+    items.reserveCapacity(visibleWorkspaces.count + 1)
+    if let modeLetter {
+        items.append(TrayItem(type: .mode, name: modeLetter, isActive: true, hasFullscreenWindows: false))
+    }
+    for (index, workspace) in visibleWorkspaces.enumerated() {
+        let hasFullscreenWindows = summary(of: workspace).hasFullscreenWindows
+        let isFocused = workspace == focusedWorkspace
+        if index != 0 { trayText += " │ " }
+        if isFocused && visibleWorkspaces.count > 1 { trayText += "*" }
+        trayText += hasFullscreenWindows ? "[\(workspace.name)]" : workspace.name
+        items.append(TrayItem(type: .workspace, name: workspace.name, isActive: isFocused, hasFullscreenWindows: hasFullscreenWindows))
+    }
+    let workspaces = Workspace.all.map { workspace in
+        let summary = summary(of: workspace)
+        let isVisible = workspace.isVisible
         let dash = " - "
         let suffix = switch true {
-            case !apps.isEmpty: dash + apps.sorted().joinTruncating(separator: ", ", length: 25)
-            case $0.isVisible: dash + $0.workspaceMonitorInfo.name
+            case !summary.appNames.isEmpty: dash + summary.appNames.sorted().joinTruncating(separator: ", ", length: 25)
+            case isVisible: dash + workspace.workspaceMonitorInfo.name
             default: ""
         }
-        let hasFullscreenWindows = $0.allLeafWindowsRecursive.contains { $0.isFullscreen }
         return WorkspaceViewModel(
-            name: $0.name,
+            name: workspace.name,
             suffix: suffix,
-            isFocused: focus.workspace == $0,
-            isEffectivelyEmpty: $0.isEffectivelyEmpty,
-            isVisible: $0.isVisible,
-            hasFullscreenWindows: hasFullscreenWindows,
+            isFocused: focusedWorkspace == workspace,
+            isEffectivelyEmpty: !summary.hasWindows,
+            isVisible: isVisible,
+            hasFullscreenWindows: summary.hasFullscreenWindows,
         )
-    }
-    var items = sortedMonitors.map {
-        let hasFullscreenWindows = $0.visibleWorkspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
-        return TrayItem(
-            type: .workspace,
-            name: $0.visibleWorkspace.name,
-            isActive: $0.visibleWorkspace == focus.workspace,
-            hasFullscreenWindows: hasFullscreenWindows,
-        )
-    }
-    let mode = activeMode?.takeIf { $0 != mainModeId }?.first.map {
-        TrayItem(type: .mode, name: $0.uppercased(), isActive: true, hasFullscreenWindows: false)
-    }
-    if let mode {
-        items.insert(mode, at: 0)
     }
     // Performance: updateTrayText is called in every refresh session, but the values rarely change.
     // Every assignment to @Published property (even with the same value) invalidates and re-renders SwiftUI menu bar views
@@ -74,6 +78,29 @@ enum AxPermissionStatus: Equatable {
     if model.trayText != trayText { model.trayText = trayText }
     if model.workspaces != workspaces { model.workspaces = workspaces }
     if model.trayItems != items { model.trayItems = items }
+}
+
+private struct WorkspaceWindowsSummary {
+    var hasWindows: Bool = false
+    var hasFullscreenWindows: Bool = false
+    var appNames: Set<String> = []
+    private var visitedApps: [ObjectIdentifier] = []
+
+    mutating func visit(_ node: TreeNode) {
+        if let window = node as? Window {
+            hasWindows = true
+            if window.isFullscreen { hasFullscreenWindows = true }
+            // Ask every app for its name only once. MacApp.name bridges a new String from NSRunningApplication on every call
+            let app = ObjectIdentifier(window.app)
+            if !visitedApps.contains(app) {
+                visitedApps.append(app)
+                if let name = window.app.name, !name.isEmpty { appNames.insert(name) }
+            }
+        }
+        for child in node.children {
+            visit(child)
+        }
+    }
 }
 
 struct WorkspaceViewModel: Hashable {

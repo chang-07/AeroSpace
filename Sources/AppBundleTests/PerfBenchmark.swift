@@ -135,4 +135,11 @@ struct PerfBenchmark {
             _ = parseConfig(toml)
         }
     }
+
+    /// The tray model update that runs at the end of every refresh session. Nothing changes between the iterations
+    @Test func trayUpdate() async {
+        await bench("tray-update", iterations: 20000) { _ in
+            updateTrayText()
+        }
+    }
 }
