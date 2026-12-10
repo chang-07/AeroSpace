@@ -95,7 +95,7 @@ struct ServerSocket {
     private func write(_ buffer: UnsafeRawBufferPointer) -> SocketError? {
         var written = 0
         while written < buffer.count {
-            let n = retryOnEintr { unsafe Darwin.write(fd, buffer.baseAddress.orDie() + written, buffer.count - written) }
+            let n = retryOnEintr { unsafe Darwin.write(fd, buffer.baseAddress.orDie() + written, min(buffer.count - written, maxIoSize)) }
             // NWConnection reported ENOTCONN (not EPIPE) for a write to the connection that the server already closed.
             // Keep the user-visible error the same
             if n < 0 { return SocketError(code: errno == EPIPE ? ENOTCONN : errno) }
@@ -126,7 +126,7 @@ struct ServerSocket {
     private func read(into buffer: UnsafeMutableRawBufferPointer) -> SocketError? {
         var read = 0
         while read < buffer.count {
-            let n = retryOnEintr { unsafe Darwin.read(fd, buffer.baseAddress.orDie() + read, buffer.count - read) }
+            let n = retryOnEintr { unsafe Darwin.read(fd, buffer.baseAddress.orDie() + read, min(buffer.count - read, maxIoSize)) }
             // NWConnection reported ENOTCONN when the server closed the connection. Keep the user-visible error the same
             if n == 0 { return SocketError(code: ENOTCONN) }
             if n < 0 { return SocketError(code: errno) }
@@ -149,6 +149,10 @@ struct SocketError: CustomStringConvertible {
         NSError(domain: "Network.NWError", code: Int(code), userInfo: ["NSDescription": message]).localizedDescription
     }
 }
+
+/// read(2) and write(2) fail with EINVAL if the size is bigger than INT_MAX.
+/// The size of the answer comes from the wire as UInt32, so it can be bigger
+private let maxIoSize = Int(Int32.max)
 
 private func retryOnEintr<T: SignedInteger>(_ syscall: () -> T) -> T {
     while true {
