@@ -9,11 +9,6 @@ struct MenuBarLabel: View {
     let color: Color?
     let style: MenuBarStyle?
 
-    let hStackSpacing = CGFloat(6)
-    let itemSize = CGFloat(40)
-    let itemBorderSize = CGFloat(3)
-    let itemCornerRadius = CGFloat(6)
-
     private var finalColor: Color {
         return color ?? (menuColorScheme == .dark ? Color.white : Color.black)
     }
@@ -25,8 +20,12 @@ struct MenuBarLabel: View {
 
     var body: some View {
         if #available(macOS 14, *) { // https://github.com/nikitabobko/AeroSpace/issues/1122
-            let renderer = ImageRenderer(content: menuBarContent)
-            switch renderer.cgImage {
+            let snapshot = MenuBarLabelSnapshot(
+                style: style ?? viewModel.experimentalUISettings.displayStyle,
+                color: finalColor,
+                viewModel,
+            )
+            switch renderMenuBarLabel(snapshot, slot: style.map { .stylePreview($0) } ?? .menuBar) {
                 // Using scale: 1 results in a blurry image for unknown reasons
                 case let cgImage?: Image(cgImage, scale: 2, label: Text(viewModel.trayText))
 
@@ -37,10 +36,96 @@ struct MenuBarLabel: View {
             Text(viewModel.trayText)
         }
     }
+}
 
-    var menuBarContent: some View {
+/// Everything that the image of the menu bar label depends on, and nothing else.
+/// TrayMenuModel changes more often than the label does (e.g. the list of apps in the workspaces menu)
+struct MenuBarLabelSnapshot: Hashable {
+    let style: MenuBarStyle
+    let color: Color
+    let lastReloadConfigContainedWarnings: Bool
+    /// Text styles only
+    let trayText: String
+    /// .squares and .i3: all tray items. .i3Ordered: the mode item
+    let trayItems: [TrayItem]
+    /// .i3: not visible non-empty workspaces. .i3Ordered: all workspaces that are visible or non-empty
+    let workspaces: [WorkspaceItem]
+
+    struct WorkspaceItem: Hashable {
+        let item: TrayItem
+        let isVisible: Bool
+    }
+
+    @MainActor init(style: MenuBarStyle, color: Color, _ model: TrayMenuModel) {
+        self.style = style
+        self.color = color
+        lastReloadConfigContainedWarnings = model.lastReloadConfigContainedWarnings
+        switch style {
+            case .monospacedText, .systemText:
+                trayText = model.trayText
+                trayItems = []
+                workspaces = []
+            case .squares:
+                trayText = ""
+                trayItems = model.trayItems
+                workspaces = []
+            case .i3:
+                trayText = ""
+                trayItems = model.trayItems
+                workspaces = model.workspaces.filter { !$0.isEffectivelyEmpty && !$0.isVisible }.map {
+                    let item = TrayItem(type: .workspace, name: $0.name, isActive: false, hasFullscreenWindows: $0.hasFullscreenWindows)
+                    return WorkspaceItem(item: item, isVisible: false)
+                }
+            case .i3Ordered:
+                trayText = ""
+                trayItems = model.trayItems.first { $0.type == .mode }.map { [$0] } ?? []
+                workspaces = model.workspaces.filter { !$0.isEffectivelyEmpty || $0.isVisible }.map {
+                    let item = TrayItem(
+                        type: .workspace,
+                        name: $0.name,
+                        isActive: $0.isFocused,
+                        hasFullscreenWindows: $0.hasFullscreenWindows,
+                    )
+                    return WorkspaceItem(item: item, isVisible: $0.isVisible)
+                }
+        }
+    }
+}
+
+/// MenuBarLabel instances that must not share the remembered image
+enum MenuBarLabelSlot: Hashable {
+    case menuBar
+    /// The icons in "Experimental UI Settings" menu
+    case stylePreview(MenuBarStyle)
+}
+
+@MainActor private var renderedMenuBarLabels: [MenuBarLabelSlot: (snapshot: MenuBarLabelSnapshot, image: CGImage)] = [:]
+
+/// Performance: rendering takes about a millisecond of the main thread, and a new image makes SwiftUI update the status item.
+/// Reuse the previous image if nothing that the label shows has changed.
+/// Only the last image is remembered on purpose. Things that are not in the snapshot (like system-wide text settings)
+/// can affect the rendering. That way a stale image doesn't survive the next change of the label
+@MainActor func renderMenuBarLabel(_ snapshot: MenuBarLabelSnapshot, slot: MenuBarLabelSlot) -> CGImage? {
+    if let last = renderedMenuBarLabels[slot], last.snapshot == snapshot { return last.image }
+    let image = ImageRenderer(content: MenuBarLabelContent(snapshot: snapshot)).cgImage
+    renderedMenuBarLabels[slot] = image.map { (snapshot, $0) }
+    return image
+}
+
+@MainActor
+private struct MenuBarLabelContent: View {
+    let snapshot: MenuBarLabelSnapshot
+
+    let hStackSpacing = CGFloat(6)
+    let itemSize = CGFloat(40)
+    let itemBorderSize = CGFloat(3)
+    let itemCornerRadius = CGFloat(6)
+
+    private var finalColor: Color { snapshot.color }
+
+    var body: some View {
         return HStack(spacing: hStackSpacing) {
-            if viewModel.lastReloadConfigContainedWarnings {
+            if snapshot.lastReloadConfigContainedWarnings {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -48,46 +133,36 @@ struct MenuBarLabel: View {
                     .foregroundStyle(finalColor)
                     .frame(width: itemSize, height: itemSize)
             }
-            let style = style ?? viewModel.experimentalUISettings.displayStyle
-            switch style {
+            switch snapshot.style {
                 case .monospacedText: getText(for: .monospaced)
                 case .systemText: getText(for: .default)
                 case .squares: squares
                 case .i3:
                     squares
-                    let workspaces = viewModel.workspaces.filter { !$0.isEffectivelyEmpty && !$0.isVisible }
-                    if !workspaces.isEmpty {
-                        otherWorkspaces(with: workspaces)
+                    if !snapshot.workspaces.isEmpty {
+                        otherWorkspaces(with: snapshot.workspaces)
                     }
                 case .i3Ordered:
-                    let modeItem = viewModel.trayItems.first { $0.type == .mode }
-                    if let modeItem {
+                    if let modeItem = snapshot.trayItems.first {
                         itemView(for: modeItem)
                         modeSeparator(with: .monospaced)
                     }
-                    let orderedWorkspaces = viewModel.workspaces.filter { !$0.isEffectivelyEmpty || $0.isVisible }
-                    ForEach(orderedWorkspaces, id: \.name) { item in
-                        let trayItem = TrayItem(
-                            type: .workspace,
-                            name: item.name,
-                            isActive: item.isFocused,
-                            hasFullscreenWindows: item.hasFullscreenWindows,
-                        )
-                        itemView(for: trayItem)
-                            .opacity(item.isVisible ? 1 : 0.5)
+                    ForEach(snapshot.workspaces, id: \.item.name) { workspace in
+                        itemView(for: workspace.item)
+                            .opacity(workspace.isVisible ? 1 : 0.5)
                     }
             }
         }
     }
 
     private func getText(for design: Font.Design) -> some View {
-        Text(viewModel.trayText)
+        Text(snapshot.trayText)
             .font(.system(.largeTitle, design: design))
             .foregroundStyle(finalColor)
     }
 
     private var squares: some View {
-        ForEach(viewModel.trayItems, id: \.id) { item in
+        ForEach(snapshot.trayItems, id: \.id) { item in
             itemView(for: item)
             if item.type == .mode {
                 modeSeparator(with: .monospaced)
@@ -95,15 +170,15 @@ struct MenuBarLabel: View {
         }
     }
 
-    private func otherWorkspaces(with otherWorkspaces: [WorkspaceViewModel]) -> some View {
+    private func otherWorkspaces(with otherWorkspaces: [MenuBarLabelSnapshot.WorkspaceItem]) -> some View {
         Group {
             Text("|")
                 .font(.system(.largeTitle))
                 .foregroundStyle(finalColor)
                 .bold()
                 .padding(.bottom, 6)
-            ForEach(otherWorkspaces, id: \.name) { item in
-                itemView(for: TrayItem(type: .workspace, name: item.name, isActive: false, hasFullscreenWindows: item.hasFullscreenWindows))
+            ForEach(otherWorkspaces, id: \.item.name) { workspace in
+                itemView(for: workspace.item)
             }
         }
         .opacity(0.6)

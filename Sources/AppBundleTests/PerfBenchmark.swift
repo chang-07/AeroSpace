@@ -1,6 +1,7 @@
 @testable import AppBundle
 import Common
 import Foundation
+import SwiftUI
 import Testing
 
 /// Micro-benchmarks for the CPU side of the tree model hot paths (no real AX calls).
@@ -140,6 +141,22 @@ struct PerfBenchmark {
     @Test func trayUpdate() async {
         await bench("tray-update", iterations: 20000) { _ in
             updateTrayText()
+        }
+    }
+
+    /// "render": the label has changed and needs a new image. "unchanged": TrayMenuModel has changed, but the label hasn't
+    @Test func trayLabelRender() async {
+        updateTrayText()
+        for style in MenuBarStyle.allCases {
+            let slot = MenuBarLabelSlot.stylePreview(style)
+            let black = MenuBarLabelSnapshot(style: style, color: .black, TrayMenuModel.shared)
+            let white = MenuBarLabelSnapshot(style: style, color: .white, TrayMenuModel.shared)
+            await bench("tray-label-render-\(style.rawValue)", iterations: 100) { i in
+                _ = renderMenuBarLabel(i % 2 == 0 ? black : white, slot: slot)
+            }
+            await bench("tray-label-unchanged-\(style.rawValue)", iterations: 20000) { _ in
+                _ = renderMenuBarLabel(black, slot: slot)
+            }
         }
     }
 }
