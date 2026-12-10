@@ -133,4 +133,18 @@ struct TreeNodeTest {
         workspace.normalizeContainers()
         #expect(workspace.rootTilingContainer.children.singleOrNil() is TestWindow)
     }
+
+    @Test func testUnboundStacktrace() {
+        let workspace = Workspace.get(byName: name)
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        #expect(window.unboundStacktrace == nil)
+
+        window.unbindFromParent()
+        let stacktrace = window.unboundStacktrace?.description ?? ""
+        #expect(stacktrace.split(separator: "\n").count > 3)
+        #expect(stacktrace.contains("AppBundle"))
+
+        window.bind(to: workspace.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        #expect(window.unboundStacktrace == nil)
+    }
 }

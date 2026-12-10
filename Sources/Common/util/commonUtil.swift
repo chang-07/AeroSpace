@@ -112,6 +112,32 @@ public func throwT<T, E: Error>(_ error: E) throws(E) -> T { throw error }
 
 public func getStringStacktrace() -> String { Thread.callStackSymbols.joined(separator: "\n") }
 
+/// The stacktrace of the place where the struct was created.
+///
+/// Performance: creation only records return addresses (`backtrace(3)`), which is orders of magnitude cheaper than
+/// ``getStringStacktrace()``. The expensive symbolication is postponed until ``description`` is requested.
+/// Use it on hot paths where the stacktrace is recorded always, but is printed only if something goes wrong.
+public struct LazyStacktrace: CustomStringConvertible, Sendable {
+    private let returnAddresses: [UInt]
+
+    public init() {
+        let capacity: Int32 = 64
+        returnAddresses = withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: Int(capacity)) { buffer in
+            let count = unsafe backtrace(buffer.baseAddress, capacity)
+            return unsafe buffer.prefix(Int(count)).map { UInt(bitPattern: $0) }
+        }
+    }
+
+    public var description: String {
+        var frames: [UnsafeMutableRawPointer?] = unsafe returnAddresses.map { unsafe UnsafeMutableRawPointer(bitPattern: $0) }
+        guard let symbols = unsafe backtrace_symbols(&frames, Int32(frames.count)) else { return "" }
+        defer { unsafe free(symbols) }
+        return unsafe (0 ..< frames.count)
+            .lazy.map { unsafe symbols[$0].map { unsafe String(cString: $0) } ?? "???" }
+            .joined(separator: "\n")
+    }
+}
+
 @inlinable public func die(_ message: String = "", fileId: MyFileId = #myFileId) -> Never {
     dieT(message, fileId: fileId)
 }
