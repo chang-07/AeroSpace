@@ -149,6 +149,47 @@ struct RescanPolicyTest {
         #expect(policy.isScanNeeded(now: expiry))
     }
 
+    // The trailing scan of RunningAppsScan must tell "the reused scan expired" from "the reused scan was invalidated".
+    // It asks isScanNeeded for the last moment at which it saw a valid scan
+    @Test func testExpiredScanIsToldFromInvalidatedScan() {
+        var policy = RescanPolicy(maxScanAge: .seconds(1))
+        policy.scanFinished(policy.scanStarted(), isComplete: true, now: t0)
+        policy.scanSkipped()
+        let lastValid = t0 + .milliseconds(100)
+        #expect(!policy.isScanNeeded(now: lastValid))
+        let expiry = t0 + .seconds(1)
+
+        // Only expired
+        #expect(policy.isScanNeeded(now: expiry))
+        #expect(!policy.isScanNeeded(now: lastValid))
+
+        // A newer complete scan and a new skipped scan in the meantime: still only expired
+        var renewed = policy
+        renewed.scanFinished(renewed.scanStarted(), isComplete: true, now: t0 + .milliseconds(500))
+        renewed.scanSkipped()
+        #expect(renewed.isScanNeeded(now: t0 + .milliseconds(1500)))
+        #expect(!renewed.isScanNeeded(now: lastValid))
+
+        // Invalidated (before or after the expiry)
+        var invalidated = policy
+        invalidated.invalidate()
+        #expect(invalidated.isScanNeeded(now: expiry))
+        #expect(invalidated.isScanNeeded(now: lastValid))
+
+        // A scan that started before the invalidation and finished after it doesn't hide the invalidation
+        var stale = policy
+        let token = stale.scanStarted()
+        stale.invalidate()
+        stale.scanFinished(token, isComplete: true, now: t0 + .milliseconds(900))
+        stale.scanSkipped()
+        #expect(stale.isScanNeeded(now: lastValid))
+
+        // An incomplete scan
+        var incomplete = policy
+        incomplete.scanFinished(incomplete.scanStarted(), isComplete: false, now: t0 + .milliseconds(900))
+        #expect(incomplete.isScanNeeded(now: lastValid))
+    }
+
     // Must be the same condition as in the loop body of RunningAppsScan.registerNewRegularAppsIfNeeded
     @Test func testIsRegistrationNeededTruthTable() {
         for isRegular in [false, true] {

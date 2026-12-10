@@ -69,6 +69,8 @@ struct RescanPolicy {
 /// A refresh session is scheduled only if the trailing scan finds an app that waits for registration (the session
 /// then repeats the scan and registers the app), or if the server is disabled (the session does nothing then).
 /// If the trailing scan finds nothing, it is recorded as a complete scan, and no refresh session runs.
+/// The trailing scan replaces only a scan that is needed because the reused scan expired. If the reused scan was
+/// invalidated (an app was launched or terminated), a refresh session is scheduled and does the scan.
 ///
 /// KVO on `NSRunningApplication.activationPolicy` is deliberately not used. Releasing the observed instances races
 /// with LaunchServices notifications that are already scheduled for them (EXC_BAD_ACCESS in AppKit
@@ -103,11 +105,16 @@ struct RescanPolicy {
     private static func scheduleTrailingRescanIfNeeded() {
         if trailingRescan != nil { return }
         trailingRescan = Task.startUnstructured { @MainActor in
+            // The last moment at which this task saw that the reused scan is valid
+            var lastValid: ContinuousClock.Instant? = nil
             while policy.isScanOwed {
                 let now = ContinuousClock.now
                 if policy.isScanNeeded(now: now) {
+                    // true if the only reason for the scan is the age of the reused scan. After an invalidation
+                    // (an app was launched or terminated) the scan belongs to a refresh session, as before
+                    let isOnlyExpired = lastValid.map { !policy.isScanNeeded(now: $0) } ?? false
                     let token = policy.scanStarted()
-                    if !TrayMenuModel.shared.isEnabled || isRegistrationPending() {
+                    if !TrayMenuModel.shared.isEnabled || !isOnlyExpired || isRegistrationPending() {
                         // The refresh session repeats the scan and registers the apps
                         scheduleCancellableCompleteRefreshSession(.globalObserver("runningAppsRescan"))
                     } else {
@@ -116,6 +123,7 @@ struct RescanPolicy {
                     }
                     break
                 }
+                lastValid = now
                 // Task.sleep fails only on cancellation, and nobody cancels this task
                 try? await Task.sleep(for: policy.timeUntilScanIsNeeded(now: now))
             }
