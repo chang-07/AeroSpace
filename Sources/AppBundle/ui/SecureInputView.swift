@@ -6,36 +6,46 @@ private let iconSize = CGSize(width: 50, height: 50)
 private let textSize = CGSize(width: 440, height: 145)
 
 public final class SecureInputPanel: NSPanelHud {
-    @MainActor public static var shared: SecureInputPanel = SecureInputPanel()
-    private var hostingView = NSHostingView(rootView: SecureInputView())
+    // The panel is created on the first show. Secure Input is rare, but an eagerly created panel costs a WindowServer
+    // window and a SwiftUI view graph in every AeroSpace process
+    @MainActor private(set) static var instance: SecureInputPanel? = nil
+    private var hostingView: NSHostingView<SecureInputView>? = nil
 
     override private init() {
         super.init()
     }
 
     @MainActor
-    public func refresh() {
+    public static func refresh() {
         if let activeMode, TrayMenuModel.shared.isEnabled &&
             config.modes[activeMode]?.bindings.isEmpty == false && IsSecureEventInputEnabled()
         {
-            if isVisible { return }
-            self.contentView?.subviews.removeAll()
-            hostingView = NSHostingView(rootView: SecureInputView())
-            hostingView.frame = NSRect(x: 0, y: 0, width: iconSize.width, height: iconSize.height)
-            self.contentView?.addSubview(hostingView)
-            let x = mainMonitorInfo.width - iconSize.width - 20
-            let panelFrame = NSRect(x: x, y: 20, width: iconSize.width, height: iconSize.width)
-            self.setFrame(panelFrame, display: true)
-            self.orderFrontRegardless()
+            let panel = instance ?? SecureInputPanel()
+            instance = panel
+            panel.show()
         } else {
-            close()
+            instance?.close()
         }
+    }
+
+    @MainActor
+    private func show() {
+        if isVisible { return }
+        self.contentView?.subviews.removeAll()
+        let hostingView = NSHostingView(rootView: SecureInputView())
+        self.hostingView = hostingView
+        hostingView.frame = NSRect(x: 0, y: 0, width: iconSize.width, height: iconSize.height)
+        self.contentView?.addSubview(hostingView)
+        let x = mainMonitorInfo.width - iconSize.width - 20
+        let panelFrame = NSRect(x: x, y: 20, width: iconSize.width, height: iconSize.width)
+        self.setFrame(panelFrame, display: true)
+        self.orderFrontRegardless()
     }
 
     public func updateFrame(isMinimized: Bool) {
         let width = isMinimized ? iconSize.width : textSize.width
         let height = isMinimized ? iconSize.height : textSize.height
-        hostingView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        hostingView?.frame = NSRect(x: 0, y: 0, width: width, height: height)
         let x = mainMonitorInfo.width - width - 20
         let panelFrame = NSRect(x: x, y: 20, width: width, height: height)
         self.setFrame(panelFrame, display: true)
@@ -75,12 +85,12 @@ struct SecureInputView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             if !isMinimized {
-                SecureInputPanel.shared.refresh()
+                SecureInputPanel.refresh()
             } else {
                 reportedOwner = reportedSecureInputOwner()
             }
             isMinimized.toggle()
-            SecureInputPanel.shared.updateFrame(isMinimized: isMinimized)
+            SecureInputPanel.instance?.updateFrame(isMinimized: isMinimized)
         }
         .frame(
             width: isMinimized ? iconSize.width : textSize.width,

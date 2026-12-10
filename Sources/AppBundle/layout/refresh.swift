@@ -45,7 +45,7 @@ func runHeavyCompleteRefreshSession(
             gcMonitors()
 
             updateTrayText()
-            SecureInputPanel.shared.refresh()
+            SecureInputPanel.refresh()
             try await normalizeLayoutReason()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
@@ -79,7 +79,7 @@ func runLightSession<T>(
         let focusAfter = globalFocus.windowOrNil
 
         updateTrayText()
-        SecureInputPanel.shared.refresh()
+        SecureInputPanel.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
         if focusBefore != focusAfter {
             focusAfter?.nativeFocus() // syncFocusToMacOs
