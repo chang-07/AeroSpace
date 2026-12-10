@@ -44,13 +44,18 @@ final class MacApp: AbstractApp {
         self.thread = thread
     }
 
-    @MainActor @discardableResult static func getOrRegister(_ nsApp: NSRunningApplication) async throws -> MacApp? {
+    /// The apps that ``getOrRegister(_:)`` refuses to register by design
+    static func isNeverRegistered(_ nsApp: NSRunningApplication) -> Bool {
         // Don't perceive any of the lock screen windows as real windows
         // Otherwise, false positive ax notifications might trigger that lead to gcWindows
-        if nsApp.bundleIdentifier == lockScreenAppBundleId { return nil }
-        let pid = nsApp.processIdentifier
+        if nsApp.bundleIdentifier == lockScreenAppBundleId { return true }
         // AX requests crash if you send them to yourself
-        if pid == myPid { return nil }
+        return nsApp.processIdentifier == myPid
+    }
+
+    @MainActor @discardableResult static func getOrRegister(_ nsApp: NSRunningApplication) async throws -> MacApp? {
+        if isNeverRegistered(nsApp) { return nil }
+        let pid = nsApp.processIdentifier
 
         if let existing = allAppsMap[pid] { return existing }
         try checkCancellation(.cancellable)
@@ -311,20 +316,15 @@ final class MacApp: AbstractApp {
                 }
             }
             // Register new apps
-            for nsApp in NSWorkspace.shared.runningApplications {
-                try checkCancellation(.cancellable)
-                if nsApp.activationPolicy == .regular, let app = try await MacApp.getOrRegister(nsApp) {
-                    refreshTheApp(app)
-                }
-            }
+            try await RunningAppsScan.registerNewRegularAppsIfNeeded()
+            // allAppsMap contains:
+            // 1. Regular apps
+            // 2. "About this Mac" window, TouchID, and a lot of other utility windows
+            //    We don't monitor them actively as we do for regular apps, but if a window of one of those utility
+            //    apps got focused it will end up in allAppsMap
             for app in MacApp.allAppsMap.values {
                 try checkCancellation(.cancellable)
-                // "About this Mac" window, TouchID, and a lot of other utility windows
-                // We don't monitor them actively as we do for regular apps, but if a window of one of those utility
-                // apps got focused it will end up in allAppsMap
-                if app.nsApp.activationPolicy != .regular {
-                    refreshTheApp(app)
-                }
+                refreshTheApp(app)
             }
             var result: [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] = [:]
             for try await (macAppRef, windowIds) in group {
