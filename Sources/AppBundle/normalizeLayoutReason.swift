@@ -6,6 +6,9 @@ import Common
         try await _normalizeLayoutReason(workspace: workspace, windows: windows)
     }
     try await _normalizeLayoutReason(workspace: globalFocus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
+    // The last read of the cached LaunchServices state in the refresh session (MacApp.isMacosHidden) is above.
+    // The session started the use of the cached state in MacApp.refreshAllAndGetAliveWindowIds
+    LaunchServicesStateReconcile.heavySessionFinished()
     try await validateStillPopups()
 }
 

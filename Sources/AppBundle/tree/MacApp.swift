@@ -362,6 +362,8 @@ final class MacApp: AbstractApp {
     @MainActor static func refreshAllAndGetAliveWindowIds(
         frontmostAppBundleId: String?,
     ) async throws -> [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] {
+        // The session uses the cached LaunchServices state from here to the end of normalizeLayoutReason
+        LaunchServicesStateReconcile.heavySessionStarted()
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation(.cancellable)
             if app.isTerminated {

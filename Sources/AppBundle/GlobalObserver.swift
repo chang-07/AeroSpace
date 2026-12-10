@@ -9,12 +9,7 @@ enum GlobalObserver {
             return
         }
         let notifName = notification.name.rawValue
-        if notifName == NSWorkspace.didLaunchApplicationNotification.rawValue ||
-            notifName == NSWorkspace.didTerminateApplicationNotification.rawValue ||
-            notifName == NSWorkspace.didUnhideApplicationNotification.rawValue
-        {
-            invalidateLaunchServicesState()
-        }
+        invalidateLaunchServicesStateIfNeeded(notification.name)
         Task.startUnstructured { @MainActor in
             if notifName == NSWorkspace.didLaunchApplicationNotification.rawValue ||
                 notifName == NSWorkspace.didTerminateApplicationNotification.rawValue
@@ -31,14 +26,25 @@ enum GlobalObserver {
     }
 
     /// Every session that runs after these notifications must read the new state from LaunchServices, as it did
-    /// before the cache existed. The notifications are delivered on the main queue
-    private static func invalidateLaunchServicesState() {
-        MainActor.assumeIsolated { LaunchServicesStateReconcile.invalidate() }
+    /// before the cache existed
+    static func isLaunchServicesStateChangedBy(_ notification: Notification.Name) -> Bool {
+        notification == NSWorkspace.didLaunchApplicationNotification ||
+            notification == NSWorkspace.didTerminateApplicationNotification ||
+            notification == NSWorkspace.didHideApplicationNotification ||
+            notification == NSWorkspace.didUnhideApplicationNotification
+    }
+
+    /// The notifications are delivered on the main queue. The invalidation is synchronous: it happens before any
+    /// session that is started after the notification
+    private static func invalidateLaunchServicesStateIfNeeded(_ notification: Notification.Name) {
+        if isLaunchServicesStateChangedBy(notification) {
+            MainActor.assumeIsolated { LaunchServicesStateReconcile.invalidate() }
+        }
     }
 
     private static func onHideApp(_ notification: Notification) {
         let notifName = notification.name.rawValue
-        invalidateLaunchServicesState()
+        invalidateLaunchServicesStateIfNeeded(notification.name)
         Task.startUnstructured { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             try await runLightSession(.globalObserver(notifName), token) {
