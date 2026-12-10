@@ -178,7 +178,7 @@ final class MacApp: AbstractApp {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         setFrameJobs[windowId] = withAxWindowAsync(windowId, .cancellable) { [axApp] window, job in
             // The layout re-asserts the frames of all windows on every refresh. Usually, the frames are already in place
-            let isRedundant = window.redundantSetFrameFilter.isRedundant(topLeft: topLeft, size: size) { readTopLeft, readSize in
+            let isRedundant = window.redundantSetFrameFilter.isRedundant(topLeft: topLeft, size: size, now: .now) { readTopLeft, readSize in
                 readFrame(window.ax, readTopLeft: readTopLeft, readSize: readSize)
             }
             if isRedundant { return }
@@ -186,6 +186,7 @@ final class MacApp: AbstractApp {
             try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window.ax, topLeft, size, job)
             }
+            window.redundantSetFrameFilter.writeCompleted() // Not reached if the job is cancelled
         }
     }
 
