@@ -47,6 +47,19 @@ targets:
           SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
           GCC_TREAT_WARNINGS_AS_ERRORS: YES
           OTHER_LDFLAGS: $(inherited) $(AEROSPACE_BUILD_INFO_LDFLAGS)
+    postBuildScripts:
+      # STABS (the debug map) are 2/3 of the symbol table, and they are useless without the .o files of the build machine.
+      # dsymutil has already consumed them at this point (see inputFiles). The regular symbol table (function names
+      # for crash reports and backtrace_symbols) stays intact.
+      # Xcode's own STRIP_INSTALLED_PRODUCT requires DEPLOYMENT_POSTPROCESSING, which removes the get-task-allow entitlement
+      - name: Strip debug map
+        script: |
+          if test "$CONFIGURATION" = Release; then
+              /usr/bin/xcrun strip -D -S "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+          fi
+        inputFiles:
+          - $(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)
+        basedOnDependencyAnalysis: false
     entitlements:
       path: ../resources/AeroSpace.entitlements
       properties:

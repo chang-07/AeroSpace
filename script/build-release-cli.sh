@@ -33,4 +33,8 @@ cp -r "$cli_bin_path/aerospace" .release/aerospace
         install_name_tool -delete_rpath "$rpath" .release/aerospace
     done
 
+# STABS (the debug map) are 2/3 of the symbol table, and they are useless without the .o files of the build machine.
+# The regular symbol table (function names for crash reports and backtrace_symbols) stays intact
+/usr/bin/xcrun strip -D -S .release/aerospace
+
 codesign -s "$codesign_identity" .release/aerospace

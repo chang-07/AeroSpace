@@ -99,6 +99,7 @@
 				D7A18303C03F2CB26F7BB54B /* Sources */,
 				BA5F2F9022B8385637D263E4 /* Resources */,
 				2AFAB0BC1A2742132D7CB950 /* Frameworks */,
+				EE5E5F3656C509997DBAE56A /* Strip debug map */,
 			);
 			buildRules = (
 			);
@@ -156,6 +157,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		EE5E5F3656C509997DBAE56A /* Strip debug map */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)",
+			);
+			name = "Strip debug map";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if test \"$CONFIGURATION\" = Release; then\n    /usr/bin/xcrun strip -D -S \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		D7A18303C03F2CB26F7BB54B /* Sources */ = {
