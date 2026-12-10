@@ -343,7 +343,7 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
 
 extension AXUIElement: AxUiElementMock {
     func getIndividual<Attr: ReadableAttr>(_ attr: Attr) -> AxResult<Attr.T> {
-        let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug ?? "nil")")
         defer { signposter.endInterval(#function, state) }
         var raw: AnyObject?
         return switch unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) {
@@ -355,7 +355,7 @@ extension AXUIElement: AxUiElementMock {
     func getMultiple<each Attr: ReadableAttr>(_ attr: repeat each Attr) -> (repeat AxResult<(each Attr).T>) {
         var keys: [CFString] = []
         for attr in repeat each attr { keys.append(attr.key as CFString) }
-        let state = signposter.beginInterval(#function, "attrs: \(keys) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        let state = signposter.beginInterval(#function, "attrs: \(keys) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug ?? "nil")")
         defer { signposter.endInterval(#function, state) }
         var raw: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, [], &raw)
@@ -381,14 +381,14 @@ extension AXUIElement: AxUiElementMock {
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
         if serverArgs.isReadOnly { return false }
-        let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug ?? "nil")")
         defer { signposter.endInterval(#function, state) }
         guard let value = attr.setter(value) else { return false }
         return AXUIElementSetAttributeValue(self, attr.key as CFString, value) == .success
     }
 
     func containingNativeWindowId() -> AxResult<CGWindowID> {
-        let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug ?? "nil")")
         defer { signposter.endInterval(#function, state) }
         var cgWindowId = CGWindowID()
         return switch unsafe _AXUIElementGetWindow(self, &cgWindowId) {
