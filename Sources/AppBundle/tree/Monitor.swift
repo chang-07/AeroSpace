@@ -24,7 +24,10 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
 }
 
 @MainActor private func rearrangeMonitors() {
-    var newMonitorPoints = globalUnsortedMonitorInfos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
+    let unsortedMonitorInfos = globalUnsortedMonitorInfos
+    // Monitor keeps its MonitorInfo for a long time. Take the snapshot of the lazy visibleRect now
+    for monitorInfo in unsortedMonitorInfos { _ = monitorInfo.visibleRect }
+    var newMonitorPoints = unsortedMonitorInfos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
 
     var oldPointToMonitor = pointToMonitor
     pointToMonitor = [:]
