@@ -62,8 +62,13 @@ struct RescanPolicy {
 ///
 /// The only change that a reused scan can miss is a not yet registered app that changes its activation policy to
 /// regular without being launched, focused or terminated. Such change is picked up at most `maxScanAge` later: if a
-/// scan was skipped, a trailing refresh session is scheduled for the moment when the reused scan expires. (Before,
-/// such change was picked up by the next refresh session, whenever it happened to come.)
+/// scan was skipped, a trailing scan is scheduled for the moment when the reused scan expires. (Before, such change
+/// was picked up by the next refresh session, whenever it happened to come.)
+///
+/// The trailing step is only a scan, it is not a refresh session: it reads the running apps and registers nothing.
+/// A refresh session is scheduled only if the trailing scan finds an app that waits for registration (the session
+/// then repeats the scan and registers the app), or if the server is disabled (the session does nothing then).
+/// If the trailing scan finds nothing, it is recorded as a complete scan, and no refresh session runs.
 ///
 /// KVO on `NSRunningApplication.activationPolicy` is deliberately not used. Releasing the observed instances races
 /// with LaunchServices notifications that are already scheduled for them (EXC_BAD_ACCESS in AppKit
@@ -101,7 +106,14 @@ struct RescanPolicy {
             while policy.isScanOwed {
                 let now = ContinuousClock.now
                 if policy.isScanNeeded(now: now) {
-                    scheduleCancellableCompleteRefreshSession(.globalObserver("runningAppsRescan"))
+                    let token = policy.scanStarted()
+                    if !TrayMenuModel.shared.isEnabled || isRegistrationPending() {
+                        // The refresh session repeats the scan and registers the apps
+                        scheduleCancellableCompleteRefreshSession(.globalObserver("runningAppsRescan"))
+                    } else {
+                        // The scan of a refresh session would have nothing to do. No suspension points since `token`
+                        policy.scanFinished(token, isComplete: true, now: now)
+                    }
                     break
                 }
                 // Task.sleep fails only on cancellation, and nobody cancels this task
@@ -109,5 +121,33 @@ struct RescanPolicy {
             }
             trailingRescan = nil
         }
+    }
+
+    /// true if ``registerNewRegularAppsIfNeeded()`` would try to register an app right now.
+    /// Read-only: it doesn't register apps, and it has no suspension points
+    private static func isRegistrationPending() -> Bool {
+        for nsApp in NSWorkspace.shared.runningApplications {
+            // Don't compare NSRunningApplication instances (==, isEqual). It's a remote call
+            let isPending = isRegistrationNeeded(
+                isRegular: nsApp.activationPolicy == .regular,
+                isRegistered: MacApp.allAppsMap[nsApp.processIdentifier] != nil,
+                isNeverRegistered: MacApp.isNeverRegistered(nsApp),
+            )
+            if isPending { return true }
+        }
+        return false
+    }
+
+    /// The condition under which the loop body of ``registerNewRegularAppsIfNeeded()`` has an effect for an app:
+    /// `MacApp.getOrRegister` neither returns an already registered app, nor refuses the app by design.
+    ///
+    /// The order of evaluation matters for performance: `isNeverRegistered` (bundleIdentifier) is evaluated only for
+    /// regular apps that are not registered
+    nonisolated static func isRegistrationNeeded(
+        isRegular: Bool,
+        isRegistered: @autoclosure () -> Bool,
+        isNeverRegistered: @autoclosure () -> Bool,
+    ) -> Bool {
+        isRegular && !isRegistered() && !isNeverRegistered()
     }
 }
